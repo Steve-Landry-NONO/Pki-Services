@@ -1,0 +1,182 @@
+# docker-compose.yml
+# Orchestre les 7 services de la PKI
+
+version: "3.9"
+
+# ── Réseau interne ─────────────────────────────────────────
+networks:
+  pki-network:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.20.0.0/24
+
+# ── Volumes persistants ────────────────────────────────────
+volumes:
+  hsm-keys:        # clés privées chiffrées du HSM
+  root-ca-certs:   # certificat Root CA
+  int-ca-certs:    # certificat Intermediate CA
+  ra-data:         # journal des demandes RA
+  crl-data:        # liste de révocation
+  audit-data:      # journal d'audit
+
+# ── Services ───────────────────────────────────────────────
+services:
+
+  # ── 1. HSM Simulé ───────────────────────────────────────
+  hsm:
+    build: ./hsm
+    container_name: pki-hsm
+    ports:
+      - "8000:8000"
+    environment:
+      - HSM_MASTER_PASSWORD=changeme-in-production
+      - KEYS_DIR=/app/keys
+    volumes:
+      - hsm-keys:/app/keys
+    networks:
+      - pki-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  # ── 2. Root CA ──────────────────────────────────────────
+  root-ca:
+    build: ./root-ca
+    container_name: pki-root-ca
+    ports:
+      - "8001:8001"
+    environment:
+      - HSM_URL=http://hsm:8000
+      - CERTS_DIR=/app/certs
+      - ROOT_CA_KEY_PASSWORD=rootca-secret
+    volumes:
+      - root-ca-certs:/app/certs
+    networks:
+      - pki-network
+    depends_on:
+      hsm:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8001/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  # ── 3. Intermediate CA ──────────────────────────────────
+  intermediate-ca:
+    build: ./intermediate-ca
+    container_name: pki-intermediate-ca
+    ports:
+      - "8002:8002"
+    environment:
+      - HSM_URL=http://hsm:8000
+      - ROOT_CA_URL=http://root-ca:8001
+      - CERTS_DIR=/app/certs
+      - INT_CA_KEY_PASSWORD=intca-secret
+    volumes:
+      - int-ca-certs:/app/certs
+    networks:
+      - pki-network
+    depends_on:
+      root-ca:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8002/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  # ── 4. RA ───────────────────────────────────────────────
+  ra:
+    build: ./ra
+    container_name: pki-ra
+    ports:
+      - "8003:8003"
+    environment:
+      - INT_CA_URL=http://intermediate-ca:8002
+      - DATA_DIR=/app/data
+    volumes:
+      - ra-data:/app/data
+    networks:
+      - pki-network
+    depends_on:
+      intermediate-ca:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8003/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 25s
+
+  # ── 5. OCSP ─────────────────────────────────────────────
+  ocsp:
+    build: ./ocsp
+    container_name: pki-ocsp
+    ports:
+      - "8004:8004"
+    environment:
+      - INT_CA_URL=http://intermediate-ca:8002
+      - CRL_URL=http://crl:8005
+      - RA_URL=http://ra:8003
+    networks:
+      - pki-network
+    depends_on:
+      - intermediate-ca
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8004/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  # ── 6. CRL ──────────────────────────────────────────────
+  crl:
+    build: ./crl
+    container_name: pki-crl
+    ports:
+      - "8005:8005"
+    environment:
+      - RA_URL=http://ra:8003
+      - DATA_DIR=/app/data
+    volumes:
+      - crl-data:/app/data
+    networks:
+      - pki-network
+    depends_on:
+      - ra
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8005/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  # ── 7. Audit ────────────────────────────────────────────
+  audit:
+    build: ./audit
+    container_name: pki-audit
+    ports:
+      - "8006:8006"
+    environment:
+      - DATA_DIR=/app/data
+    volumes:
+      - audit-data:/app/data
+    networks:
+      - pki-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8006/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3

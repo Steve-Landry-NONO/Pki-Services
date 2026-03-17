@@ -1,0 +1,12 @@
+# Dockerfile Audit
+cat > ~/Bureau/pki-services/audit/Dockerfile << 'EOF'
+FROM python:3.11-slim
+WORKDIR /app
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+COPY . .
+RUN mkdir -p /app/data
+ENV DATA_DIR=/app/data
+EXPOSE 8006
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8006"]
+EOF

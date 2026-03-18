@@ -1,7 +1,7 @@
 # PKI orientée Services avec HSM simulé
 
-Projet académique — Master Informatique UVSQ  
-Encadrant : Yehia Taher
+Projet académique pour le Dîplôme d'ingénieur Informatique ISTY-UVSQ  
+Encadrant : Yehia TAHER
 
 ---
 
@@ -192,4 +192,4 @@ pki-services/
 
 ## Auteur
 
-Projet réalisé dans le cadre du Master Informatique — UVSQ 2025/2026
+Steve Landry NONO : ISTY-UVSQ 2025/2026
